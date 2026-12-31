@@ -12,11 +12,26 @@ Turning the dial switches between the pages:
 
 ## Peernet client
 
-The state comes from the API of [Cmd](https://github.com/PeernetOfficial/Cmd), the Peernet client. Cmd runs on the device with its API on the loopback address:
+The state comes from the API of [Cmd](https://github.com/PeernetOfficial/Cmd), the Peernet client. The client runs on the device as the service `peernet`, as a user of its own, with its API on the loopback address. It starts when the device starts and is started again when it ends.
+
+The client, its config file and its data are in `/opt/peernet`. The folder is readable by the user `peernet` only, as the config file holds the private key of the peer. To install it, as root on the device, with `peernet.service` of this repository in the current folder:
 
 ```
-./Cmd -webapi=127.0.0.1:112
+useradd --system --home-dir /opt/peernet --shell /usr/sbin/nologin peernet
+mkdir --mode=750 /opt/peernet
+curl -L -o /opt/peernet/Peernet-linux-arm64 https://github.com/PeernetOfficial/Cmd/releases/latest/download/Peernet-linux-arm64
+curl -L -o /opt/peernet/SHA256SUMS https://github.com/PeernetOfficial/Cmd/releases/latest/download/SHA256SUMS
+(cd /opt/peernet && sha256sum --check --ignore-missing SHA256SUMS)
+mv /opt/peernet/Peernet-linux-arm64 /opt/peernet/Peernet
+rm /opt/peernet/SHA256SUMS
+chmod 755 /opt/peernet/Peernet
+chown -R peernet:peernet /opt/peernet
+cp peernet.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now peernet
 ```
+
+The line with `sha256sum` must print `Peernet-linux-arm64: OK` before the lines after it are entered. `systemctl status peernet` shows the state of the service and `journalctl -u peernet` what the client printed.
 
 ## Build
 
