@@ -30,3 +30,5 @@ On the device, as root, with the stock screen program stopped:
 | `-png <folder>` |                 | Writes the pages as PNG files into the folder and exits. Runs on any system. |
 
 The program draws to the framebuffer `/dev/fb0` and switches the backlight on. It requests the status from the client every 2 seconds. When it is stopped, it leaves the screen dark.
+
+After 60 seconds without input the screen sleeps: it is dark and the status is not requested. Turning or pressing the dial or touching the screen wakes it.

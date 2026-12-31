@@ -13,14 +13,12 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"image"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -32,12 +30,6 @@ const (
 
 	ioctlScreenVariable = 0x4600 // FBIOGET_VSCREENINFO
 	ioctlScreenFixed    = 0x4602 // FBIOGET_FSCREENINFO
-)
-
-// The logo stays for logoTime. After it the status is requested from the client every statusInterval.
-const (
-	logoTime       = 3 * time.Second
-	statusInterval = 2 * time.Second
 )
 
 // framebuffer is the open framebuffer of the panel.
@@ -97,63 +89,38 @@ func (screen *framebuffer) show(page *image.RGBA) error {
 	return nil
 }
 
-func setBacklight(value string) error {
+// backlight switches the backlight of the panel.
+func (screen *framebuffer) backlight(on bool) error {
+	value := backlightOff
+	if on {
+		value = backlightOn
+	}
+
 	if err := os.WriteFile(backlightPath, []byte(value), 0644); err != nil {
 		return fmt.Errorf("switch the backlight: %w", err)
 	}
 	return nil
 }
 
-// run shows the logo and then the status of the client, until the program is stopped. apiAddress is the IP:Port of the API of the client.
+// run opens the screen and the input devices and shows the pages until the program is stopped. apiAddress is the IP:Port of the
+// API of the client.
 func run(apiAddress string) error {
 	screen, err := openFramebuffer(framebufferPath)
 	if err != nil {
 		return err
 	}
 
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	input, failed, err := openInputs()
+	if err != nil {
+		return err
+	}
 
-	if err := screen.show(pageLogo()); err != nil {
-		return err
-	}
-	if err := setBacklight(backlightOn); err != nil {
-		return err
-	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 
 	client := &http.Client{Timeout: statusInterval}
-	timer := time.NewTimer(logoTime)
-	reported := ""
+	status := func() (peerStatus, error) { return fetchStatus(client, apiAddress) }
 
-	for {
-		select {
-		case <-signals:
-			// The screen is left dark, so that it does not show a state that is no longer updated.
-			return errors.Join(screen.show(newPage()), setBacklight(backlightOff))
-
-		case <-timer.C:
-			status, err := fetchStatus(client, apiAddress)
-
-			// The reason for a missing answer is printed when it changes.
-			if reason := errorText(err); reason != reported {
-				if reported = reason; reason == "" {
-					fmt.Println("The client answers.")
-				} else {
-					fmt.Println("No answer from the client:", reason)
-				}
-			}
-
-			if err := screen.show(pageStatus(status, err)); err != nil {
-				return err
-			}
-			timer.Reset(statusInterval)
-		}
-	}
-}
-
-func errorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
+	device := device{screen: screen, status: status, input: input, failed: failed, stop: stop, output: os.Stdout}
+	return device.loop()
 }
