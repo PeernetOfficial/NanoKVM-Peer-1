@@ -119,7 +119,7 @@ func run(settings settings) error {
 	}
 
 	if settings.web != "" {
-		if err := startWeb(settings.web, settings.data, failed); err != nil {
+		if err := startWeb(settings, failed); err != nil {
 			return fmt.Errorf("serve the web page on '%s': %w", settings.web, err)
 		}
 	}

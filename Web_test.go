@@ -41,7 +41,7 @@ func newTestWeb(t *testing.T, password string) *testWeb {
 		test.storePassword(password, "salt")
 	}
 
-	test.web = newWebServer(test.folder, &test.output)
+	test.web = newWebServer(test.folder, "127.0.0.1:0", &test.output)
 	test.server = httptest.NewTLSServer(test.web.handler())
 	t.Cleanup(test.server.Close)
 
@@ -399,6 +399,7 @@ func TestWebRequests(t *testing.T) {
 		{"main page", "GET", "/", cookie, nil, http.StatusOK, "Log out"},
 		{"style", "GET", "/style.css", nil, nil, http.StatusOK, "font:"},
 		{"style, logged in", "GET", "/style.css", cookie, nil, http.StatusOK, "font:"},
+		{"script", "GET", "/console.js", nil, nil, http.StatusOK, "new WebSocket("},
 
 		// The files of the pages are not served as they are.
 		{"file of the main page", "GET", "/main.html", cookie, nil, http.StatusNotFound, ""},
@@ -407,7 +408,7 @@ func TestWebRequests(t *testing.T) {
 		{"source file", "GET", "/Main.go", cookie, nil, http.StatusNotFound, ""},
 		{"path outside the files", "GET", "/../Main.go", cookie, nil, http.StatusTemporaryRedirect, "/Main.go"},
 		{"path outside the files below the style", "GET", "/style.css/../../Main.go", cookie, nil, http.StatusTemporaryRedirect, "/Main.go"},
-		{"another path", "GET", "/console", cookie, nil, http.StatusNotFound, ""},
+		{"another path", "GET", "/status", cookie, nil, http.StatusNotFound, ""},
 		{"the stored password", "GET", "/password", cookie, nil, http.StatusNotFound, ""},
 
 		{"login by GET", "GET", "/login", nil, nil, http.StatusMethodNotAllowed, ""},
@@ -437,7 +438,7 @@ func TestWebRequests(t *testing.T) {
 
 		// Every answer has the headers.
 		header := response.Header
-		if policy := header.Get("Content-Security-Policy"); !strings.Contains(policy, "default-src 'none'") || !strings.Contains(policy, "frame-ancestors 'none'") || !strings.Contains(policy, "form-action 'self'") {
+		if policy := header.Get("Content-Security-Policy"); policy != "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" {
 			t.Errorf("%s: content security policy %q", entry.name, policy)
 		}
 		if header.Get("X-Content-Type-Options") != "nosniff" || header.Get("Cache-Control") != "no-store" || header.Get("Referrer-Policy") != "same-origin" {
@@ -456,7 +457,7 @@ func TestWebRequests(t *testing.T) {
 	}
 
 	// The types of the files.
-	for path, contentType := range map[string]string{"/": "text/html; charset=utf-8", "/style.css": "text/css; charset=utf-8"} {
+	for path, contentType := range map[string]string{"/": "text/html; charset=utf-8", "/style.css": "text/css; charset=utf-8", "/console.js": "text/javascript; charset=utf-8"} {
 		if response, _ := test.request("GET", path, nil, nil); response.Header.Get("Content-Type") != contentType {
 			t.Errorf("%s: content type %q, expected %q", path, response.Header.Get("Content-Type"), contentType)
 		}
@@ -476,7 +477,7 @@ func TestStartWeb(t *testing.T) {
 	listener.Close()
 
 	failed := make(chan error, 1)
-	if err := startWeb(address, folder, failed); err != nil {
+	if err := startWeb(settings{web: address, data: folder, api: "127.0.0.1:0"}, failed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -520,7 +521,7 @@ func TestStartWeb(t *testing.T) {
 	}
 
 	// A second server on the address fails at start.
-	if err := startWeb(address, folder, make(chan error, 1)); err == nil {
+	if err := startWeb(settings{web: address, data: folder}, make(chan error, 1)); err == nil {
 		t.Error("a second server on the same address started")
 	}
 
@@ -532,7 +533,7 @@ func TestStartWeb(t *testing.T) {
 	broken := t.TempDir()
 	os.WriteFile(filepath.Join(broken, "certificate.pem"), []byte("no certificate"), 0644)
 	os.WriteFile(filepath.Join(broken, "certificate key.pem"), []byte("no key"), 0600)
-	if err := startWeb(free, broken, make(chan error, 1)); err == nil {
+	if err := startWeb(settings{web: free, data: broken}, make(chan error, 1)); err == nil {
 		t.Error("a server without a certificate started")
 	}
 	if listener, err := net.Listen("tcp", free); err != nil {

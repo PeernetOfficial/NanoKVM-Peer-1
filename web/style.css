@@ -43,6 +43,34 @@ header {
 	border-bottom: 1px solid #282828;
 }
 
+#output {
+	flex: 1;
+	margin: 0;
+	padding: 12px 16px;
+	overflow-y: auto;
+	font: inherit;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+#command {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 16px;
+	border-top: 1px solid #282828;
+}
+
+#command label {
+	color: #00c878;
+}
+
+#command input {
+	flex: 1;
+	border: none;
+	padding: 6px 0;
+}
+
 .login {
 	margin: 15vh auto 0;
 	width: 280px;

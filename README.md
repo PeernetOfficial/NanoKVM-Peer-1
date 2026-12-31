@@ -1,6 +1,6 @@
 # NanoKVM-Peer-1
 
-Peer-1 is a Peernet peer on a [Sipeed NanoKVM Pro](https://github.com/sipeed/NanoKVM-Pro) (Desk). This program runs on the stock system of the device and drives its mini screen of 320x172 pixels. It shows the text "Peernet" at start and then the state of the Peernet client that runs on the same device.
+Peer-1 is a Peernet peer on a [Sipeed NanoKVM Pro](https://github.com/sipeed/NanoKVM-Pro) (Desk). This program runs on the stock system of the device and drives its mini screen of 320x172 pixels. It shows the text "Peernet" at start and then the state of the Peernet client that runs on the same device. It also serves a web page with the console of the client.
 
 Turning the dial switches between the pages:
 
@@ -61,7 +61,9 @@ After 60 seconds without input the screen sleeps: it is dark and nothing is requ
 
 ## Web page
 
-With the parameter `-web` the program serves a web page over HTTPS, for example at `https://<address of the device>:8443/` for `-web :8443`. The page asks for a password. A login lasts 24 hours, or until the program is started again or the password is changed.
+With the parameter `-web` the program serves a web page over HTTPS, for example at `https://<address of the device>:8443/` for `-web :8443`. The page asks for a password and then shows the console of the Peernet client: what the client prints, and a line to enter its commands. A login lasts 24 hours, or until the program is started again or the password is changed.
+
+The console is the one the client offers on its API. The program passes the connection of a browser that is logged in on to it, and closes it within 5 seconds after the login ends.
 
 The password is set on the device, as root:
 
