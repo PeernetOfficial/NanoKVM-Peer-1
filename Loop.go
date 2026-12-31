@@ -3,7 +3,8 @@ File Name:  Loop.go
 Copyright:  2026 Kleissner Ventures Ltd
 Author:     Peter Kleissner
 
-What the screen shows over time: the logo at start, then the status of the client. Without input the screen sleeps.
+What the screen shows over time: the logo at start, then the page the user has turned the dial to. Without input the screen
+sleeps.
 */
 
 package main
@@ -18,9 +19,9 @@ import (
 )
 
 const (
-	logoTime       = 3 * time.Second  // The logo stays for this time.
-	statusInterval = 2 * time.Second  // The status is requested from the client at this interval.
-	sleepTime      = 60 * time.Second // The screen sleeps after this time without input.
+	logoTime     = 3 * time.Second  // The logo stays for this time.
+	pageInterval = 2 * time.Second  // What the page shows is requested from the client at this interval.
+	sleepTime    = 60 * time.Second // The screen sleeps after this time without input.
 )
 
 // screen is the screen of the device.
@@ -32,15 +33,16 @@ type screen interface {
 // device is what the loop works with.
 type device struct {
 	screen screen
-	status func() (peerStatus, error) // Requests the status from the client.
-	input  <-chan struct{}            // Gets a value when the user turns or presses the dial or touches the screen.
-	failed <-chan error               // Gets the error of an input device that can no longer be read.
-	stop   <-chan os.Signal           // Gets a value when the program is to end.
-	output io.Writer                  // What the program prints.
+	client client
+	inputs <-chan input     // Gets each input of the user.
+	failed <-chan error     // Gets the error of an input device that can no longer be read.
+	stop   <-chan os.Signal // Gets a value when the program is to end.
+	output io.Writer        // What the program prints.
 }
 
-// loop shows the logo and then the status of the client, until the program is stopped. After sleepTime without input the screen
-// sleeps: it is dark and the status is not requested. The next input wakes it.
+// loop shows the logo and then the first page, until the program is stopped. Turning the dial clockwise shows the next page,
+// counterclockwise the previous one; after the last page the first one follows. After sleepTime without input the screen sleeps:
+// it is dark and nothing is requested from the client. The next input wakes it and does nothing else.
 func (device *device) loop() error {
 	if err := device.screen.show(pageLogo()); err != nil {
 		return err
@@ -49,10 +51,11 @@ func (device *device) loop() error {
 		return err
 	}
 
-	// While the screen is awake, the timer is set to the next request of the status or to sleepAt, whichever is first.
+	// While the screen is awake, the timer is set to the next drawing of the page or to sleepAt, whichever is first.
 	timer := time.NewTimer(logoTime)
 	sleepAt := time.Now().Add(sleepTime)
 	asleep := false
+	number := 0 // of the page that is shown
 	reported := ""
 
 	for {
@@ -64,16 +67,25 @@ func (device *device) loop() error {
 		case err := <-device.failed:
 			return errors.Join(err, device.dark())
 
-		case <-device.input:
+		case event := <-device.inputs:
 			sleepAt = time.Now().Add(sleepTime)
 
-			if asleep {
+			switch {
+			case asleep:
 				asleep = false
 				if err := device.screen.backlight(true); err != nil {
 					return err
 				}
-				timer.Reset(0)
+			case event == inputTurnRight:
+				number = (number + 1) % len(pages)
+			case event == inputTurnLeft:
+				number = (number + len(pages) - 1) % len(pages)
+			default:
+				continue
 			}
+
+			// The page is drawn at once.
+			timer.Reset(0)
 
 		case <-timer.C:
 			if !time.Now().Before(sleepAt) {
@@ -84,7 +96,7 @@ func (device *device) loop() error {
 				continue
 			}
 
-			status, err := device.status()
+			page, err := drawPage(number, device.client)
 
 			// The reason for a missing answer is printed when it changes.
 			if reason := errorText(err); reason != reported {
@@ -95,10 +107,10 @@ func (device *device) loop() error {
 				}
 			}
 
-			if err := device.screen.show(pageStatus(status, err)); err != nil {
+			if err := device.screen.show(page); err != nil {
 				return err
 			}
-			timer.Reset(min(statusInterval, time.Until(sleepAt)))
+			timer.Reset(min(pageInterval, time.Until(sleepAt)))
 		}
 	}
 }

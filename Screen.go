@@ -37,6 +37,7 @@ const (
 var (
 	colourBackground = color.RGBA{0, 0, 0, 255}
 	colourText       = color.RGBA{255, 255, 255, 255}
+	colourDim        = color.RGBA{140, 140, 140, 255}
 	colourAccent     = color.RGBA{0, 200, 120, 255}
 )
 

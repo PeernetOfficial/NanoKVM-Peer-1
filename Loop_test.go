@@ -13,22 +13,35 @@ import (
 	"image"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
-// The status the client of the tests answers with.
-var testStatus = peerStatus{Connected: true, Peers: 17}
-
 // testScreen is a screen that keeps a log of what is done to it.
 type testScreen struct {
 	start     time.Time
-	log       []string // Each change of the screen, with the time since the start.
-	page      string   // The page the screen shows.
-	failShow  error    // Returned by show if set.
-	failLight error    // Returned by backlight if set.
+	known     map[string]*image.RGBA // The pages the tests expect, by a name for the log.
+	log       []string               // Each change of the screen, with the time since the start.
+	page      string                 // The page the screen shows.
+	failShow  error                  // Returned by show if set.
+	failLight error                  // Returned by backlight if set.
+}
+
+// newTestScreen returns a test screen that knows the logo, the dark page and each page of the dial as it is drawn with the answers
+// of newTestClient ("peers") and without an answer ("peers no answer").
+func newTestScreen() *testScreen {
+	known := map[string]*image.RGBA{"logo": pageLogo(), "dark": newPage()}
+
+	for number, page := range pages {
+		name := strings.ToLower(page.title)
+		known[name], _ = drawPage(number, newTestClient())
+		known[name+" no answer"], _ = drawPage(number, &testClient{err: errors.New("no answer")})
+	}
+
+	return &testScreen{start: time.Now(), known: known}
 }
 
 func (screen *testScreen) add(text string) {
@@ -42,7 +55,7 @@ func (screen *testScreen) show(page *image.RGBA) error {
 	}
 
 	name := "unknown page"
-	for known, compare := range map[string]*image.RGBA{"logo": pageLogo(), "dark": newPage(), "status": pageStatus(testStatus, nil), "no answer": pageStatus(peerStatus{}, errors.New("no answer"))} {
+	for known, compare := range screen.known {
 		if slices.Equal(page.Pix, compare.Pix) {
 			name = known
 		}
@@ -68,31 +81,27 @@ func (screen *testScreen) backlight(on bool) error {
 	return nil
 }
 
-// testDevice is a device with a test screen and a client that answers with testStatus, or with the error in answer.
+// testDevice is a device with a test screen and a test client, and its running loop.
 type testDevice struct {
-	screen      *testScreen
-	input       chan struct{}
-	failed      chan error
-	stop        chan os.Signal
-	output      bytes.Buffer
-	answer      error           // The error the client answers with, nil for testStatus.
-	statusCalls []time.Duration // The times since the start at which the status was requested.
-	result      chan error      // Gets what the loop returns.
+	screen   *testScreen
+	client   *testClient
+	inputs   chan input
+	failed   chan error
+	stop     chan os.Signal
+	output   bytes.Buffer
+	requests []string   // Each request to the client, with the time since the start.
+	result   chan error // Gets what the loop returns.
 }
 
 // startLoop starts the loop of a test device. It is called inside a synctest bubble.
 func startLoop() *testDevice {
-	test := &testDevice{screen: &testScreen{start: time.Now()}, input: make(chan struct{}, 1), failed: make(chan error, 1), stop: make(chan os.Signal, 1), result: make(chan error, 1)}
+	test := &testDevice{screen: newTestScreen(), client: newTestClient(), inputs: make(chan input, 1), failed: make(chan error, 1), stop: make(chan os.Signal, 1), result: make(chan error, 1)}
 
-	status := func() (peerStatus, error) {
-		test.statusCalls = append(test.statusCalls, time.Since(test.screen.start))
-		if test.answer != nil {
-			return peerStatus{}, test.answer
-		}
-		return testStatus, nil
+	test.client.requested = func(request string) {
+		test.requests = append(test.requests, fmt.Sprintf("%v %s", time.Since(test.screen.start), request))
 	}
 
-	device := &device{screen: test.screen, status: status, input: test.input, failed: test.failed, stop: test.stop, output: &test.output}
+	device := &device{screen: test.screen, client: test.client, inputs: test.inputs, failed: test.failed, stop: test.stop, output: &test.output}
 	go func() { test.result <- device.loop() }()
 
 	synctest.Wait()
@@ -105,146 +114,210 @@ func (test *testDevice) at(since time.Duration) {
 	synctest.Wait()
 }
 
-// expect compares the log of the screen and the times of the requests to the client with what is expected, and clears both.
-func (test *testDevice) expect(t *testing.T, step string, log []string, statusCalls []time.Duration) {
+// input lets the time pass until the given time since the start, sends an input and waits until the loop has handled it.
+func (test *testDevice) input(since time.Duration, event input) {
+	test.at(since)
+	test.inputs <- event
+	synctest.Wait()
+}
+
+// expect compares the log of the screen and the requests to the client with what is expected, and clears both.
+func (test *testDevice) expect(t *testing.T, step string, log []string, requests ...[]string) {
 	t.Helper()
 	if !slices.Equal(test.screen.log, log) {
 		t.Errorf("%s: screen\n  %q\nexpected\n  %q", step, test.screen.log, log)
 	}
-	if !slices.Equal(test.statusCalls, statusCalls) {
-		t.Errorf("%s: requests to the client at %v, expected at %v", step, test.statusCalls, statusCalls)
+	if expected := slices.Concat(requests...); !slices.Equal(test.requests, expected) {
+		t.Errorf("%s: requests to the client\n  %q\nexpected\n  %q", step, test.requests, expected)
 	}
-	test.screen.log, test.statusCalls = nil, nil
+	test.screen.log, test.requests = nil, nil
 }
 
-// every returns the times from first to last in steps of statusInterval.
-func every(first, last time.Duration) (times []time.Duration) {
-	for at := first; at <= last; at += statusInterval {
-		times = append(times, at)
+// end stops the loop and checks that it returns without an error.
+func (test *testDevice) end(t *testing.T) {
+	t.Helper()
+	test.stop <- syscall.SIGTERM
+	synctest.Wait()
+
+	if err := <-test.result; err != nil {
+		t.Errorf("loop returned %v", err)
 	}
-	return times
 }
 
-// TestLoopSleep checks the logo, the status, the sleep after 60 seconds without input and the wake by an input.
+// every returns a request at the times from first to last in steps of pageInterval, as the test device logs them.
+func every(request string, first, last time.Duration) (requests []string) {
+	for at := first; at <= last; at += pageInterval {
+		requests = append(requests, fmt.Sprintf("%v %s", at, request))
+	}
+	return requests
+}
+
+// TestLoopSleep checks the logo, the first page, the sleep after 60 seconds without input and the wake by an input.
 func TestLoopSleep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		test := startLoop()
-		test.expect(t, "start", []string{"0s show logo", "0s backlight on"}, nil)
+		test.expect(t, "start", []string{"0s show logo", "0s backlight on"})
 
 		test.at(3*time.Second - time.Millisecond)
-		test.expect(t, "end of the logo", nil, nil)
+		test.expect(t, "end of the logo", nil)
 
 		test.at(3 * time.Second)
-		test.expect(t, "first status", []string{"3s show status"}, every(3*time.Second, 3*time.Second))
+		test.expect(t, "first page", []string{"3s show status"}, []string{"3s status"})
 
 		test.at(60*time.Second - time.Millisecond)
-		test.expect(t, "awake", nil, every(5*time.Second, 59*time.Second))
+		test.expect(t, "awake", nil, every("status", 5*time.Second, 59*time.Second))
 
 		test.at(60 * time.Second)
-		test.expect(t, "sleep", []string{"1m0s show dark", "1m0s backlight off"}, nil)
+		test.expect(t, "sleep", []string{"1m0s show dark", "1m0s backlight off"})
 
-		// Asleep, the status is not requested.
+		// Asleep, nothing is requested.
 		test.at(101 * time.Second)
-		test.expect(t, "asleep", nil, nil)
+		test.expect(t, "asleep", nil)
 
-		// An input wakes the screen and the status is requested at once.
-		test.input <- struct{}{}
-		synctest.Wait()
-		test.expect(t, "wake", []string{"1m41s backlight on", "1m41s show status"}, every(101*time.Second, 101*time.Second))
+		// A press wakes the screen and the page is drawn at once.
+		test.input(101*time.Second, inputPress)
+		test.expect(t, "wake", []string{"1m41s backlight on", "1m41s show status"}, []string{"1m41s status"})
 
-		// An input while the screen is awake changes nothing on the screen. The screen sleeps 60 seconds after it.
-		test.at(110 * time.Second)
-		test.input <- struct{}{}
-		synctest.Wait()
-		test.expect(t, "input while awake", nil, every(103*time.Second, 109*time.Second))
+		// A press or a touch while the screen is awake changes nothing on the screen. The screen sleeps 60 seconds after it.
+		test.input(110*time.Second, inputPress)
+		test.expect(t, "press while awake", nil, every("status", 103*time.Second, 109*time.Second))
 
-		test.at(170*time.Second - time.Millisecond)
-		test.expect(t, "awake again", nil, every(111*time.Second, 169*time.Second))
+		test.input(120*time.Second, inputTouch)
+		test.expect(t, "touch while awake", nil, every("status", 111*time.Second, 119*time.Second))
 
-		test.at(170 * time.Second)
-		test.expect(t, "sleep again", []string{"2m50s show dark", "2m50s backlight off"}, nil)
+		test.at(180*time.Second - time.Millisecond)
+		test.expect(t, "awake again", nil, every("status", 121*time.Second, 179*time.Second))
 
-		// After a wake without a further input, the sleep is due at the moment of a request of the status: the screen sleeps and
-		// the status is not requested.
-		test.at(201 * time.Second)
-		test.input <- struct{}{}
-		synctest.Wait()
-		test.expect(t, "second wake", []string{"3m21s backlight on", "3m21s show status"}, every(201*time.Second, 201*time.Second))
+		test.at(180 * time.Second)
+		test.expect(t, "sleep again", []string{"3m0s show dark", "3m0s backlight off"})
+
+		// After a wake without a further input, the sleep is due at the moment the page would be drawn again: the screen sleeps
+		// and nothing is requested.
+		test.input(201*time.Second, inputTouch)
+		test.expect(t, "second wake", []string{"3m21s backlight on", "3m21s show status"}, []string{"3m21s status"})
 
 		test.at(261 * time.Second)
-		test.expect(t, "third sleep", []string{"4m21s show dark", "4m21s backlight off"}, every(203*time.Second, 259*time.Second))
+		test.expect(t, "third sleep", []string{"4m21s show dark", "4m21s backlight off"}, every("status", 203*time.Second, 259*time.Second))
 
 		// Stopped while asleep, the screen stays dark.
-		test.stop <- syscall.SIGTERM
-		synctest.Wait()
-		test.expect(t, "stop", []string{"4m21s backlight off"}, nil)
+		test.end(t)
+		test.expect(t, "stop", []string{"4m21s backlight off"})
 
-		if err := <-test.result; err != nil {
-			t.Errorf("loop returned %v", err)
-		}
 		if output := test.output.String(); output != "" {
 			t.Errorf("output %q, expected none", output)
 		}
 	})
 }
 
-// TestLoopInput checks that each input while the screen is awake moves the sleep to 60 seconds after it.
-func TestLoopInput(t *testing.T) {
+// TestLoopLogo checks that a press and a touch while the logo is shown leave it, and move the sleep.
+func TestLoopLogo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		test := startLoop()
 
-		// An input while the logo is shown.
-		test.at(time.Second)
-		test.input <- struct{}{}
-		synctest.Wait()
-		test.expect(t, "input at the logo", []string{"0s show logo", "0s backlight on"}, nil)
+		test.input(time.Second, inputPress)
+		test.input(2*time.Second, inputTouch)
+		test.expect(t, "inputs at the logo", []string{"0s show logo", "0s backlight on"})
 
-		test.at(50 * time.Second)
-		test.input <- struct{}{}
-		synctest.Wait()
-		test.expect(t, "input at 50 s", []string{"3s show status"}, every(3*time.Second, 49*time.Second))
+		test.at(62*time.Second - time.Millisecond)
+		test.expect(t, "awake", []string{"3s show status"}, every("status", 3*time.Second, 61*time.Second))
 
-		test.at(110*time.Second - time.Millisecond)
-		test.expect(t, "awake", nil, every(51*time.Second, 109*time.Second))
+		test.at(62 * time.Second)
+		test.expect(t, "sleep", []string{"1m2s show dark", "1m2s backlight off"})
 
-		test.at(110 * time.Second)
-		test.expect(t, "sleep", []string{"1m50s show dark", "1m50s backlight off"}, nil)
-
-		test.stop <- syscall.SIGINT
-		synctest.Wait()
-		if err := <-test.result; err != nil {
-			t.Errorf("loop returned %v", err)
-		}
+		test.end(t)
 	})
 }
 
-// TestLoopNoAnswer checks the page and the output when the client does not answer, and when it answers again.
+// TestLoopDial checks the pages the dial switches between, in both directions and over both ends, and the dial as the input
+// that wakes the screen.
+func TestLoopDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		test := startLoop()
+		test.at(9 * time.Second)
+		test.expect(t, "first page", []string{"0s show logo", "0s backlight on", "3s show status"}, every("status", 3*time.Second, 9*time.Second))
+
+		// Clockwise: the next page, drawn at once and then at the interval.
+		test.input(10*time.Second, inputTurnRight)
+		test.expect(t, "second page", []string{"10s show peers"}, []string{"10s peers"})
+
+		test.input(15*time.Second, inputTurnRight)
+		test.expect(t, "third page", []string{"15s show this peer"}, every("peers", 12*time.Second, 14*time.Second), []string{"15s blockchain"})
+
+		// After the last page the first one follows.
+		test.input(20*time.Second, inputTurnRight)
+		test.expect(t, "first page again", []string{"20s show status"}, every("blockchain", 17*time.Second, 19*time.Second), []string{"20s status"})
+
+		// Counterclockwise: the previous page, and before the first page the last one.
+		test.input(25*time.Second, inputTurnLeft)
+		test.expect(t, "back to the third page", []string{"25s show this peer"}, every("status", 22*time.Second, 24*time.Second), []string{"25s blockchain"})
+
+		test.input(30*time.Second, inputTurnLeft)
+		test.expect(t, "back to the second page", []string{"30s show peers"}, every("blockchain", 27*time.Second, 29*time.Second), []string{"30s peers"})
+
+		// The screen sleeps 60 seconds after the last turn.
+		test.at(90*time.Second - time.Millisecond)
+		test.expect(t, "awake", nil, every("peers", 32*time.Second, 88*time.Second))
+
+		test.at(90 * time.Second)
+		test.expect(t, "sleep", []string{"1m30s show dark", "1m30s backlight off"})
+
+		// A turn that wakes the screen does nothing else: the page is the one shown before the sleep.
+		test.input(100*time.Second, inputTurnRight)
+		test.expect(t, "wake by a turn clockwise", []string{"1m40s backlight on", "1m40s show peers"}, []string{"1m40s peers"})
+
+		test.input(105*time.Second, inputTurnLeft)
+		test.expect(t, "back to the first page", []string{"1m45s show status"}, every("peers", 102*time.Second, 104*time.Second), []string{"1m45s status"})
+
+		test.at(165 * time.Second)
+		test.expect(t, "sleep again", []string{"2m45s show dark", "2m45s backlight off"}, every("status", 107*time.Second, 163*time.Second))
+
+		test.input(170*time.Second, inputTurnLeft)
+		test.expect(t, "wake by a turn counterclockwise", []string{"2m50s backlight on", "2m50s show status"}, []string{"2m50s status"})
+
+		test.end(t)
+	})
+
+	// A turn while the logo is shown ends the logo with the next page.
+	synctest.Test(t, func(t *testing.T) {
+		test := startLoop()
+
+		test.input(time.Second, inputTurnRight)
+		test.at(5 * time.Second)
+		test.expect(t, "turn at the logo", []string{"0s show logo", "0s backlight on", "1s show peers"}, every("peers", time.Second, 5*time.Second))
+
+		test.end(t)
+	})
+}
+
+// TestLoopNoAnswer checks the pages and the output when the client does not answer, and when it answers again.
 func TestLoopNoAnswer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		test := startLoop()
-		test.answer = errors.New("connection refused")
+		test.client.err = errors.New("connection refused")
 
 		test.at(9 * time.Second)
-		test.expect(t, "no answer", []string{"0s show logo", "0s backlight on", "3s show no answer"}, every(3*time.Second, 9*time.Second))
+		test.expect(t, "no answer", []string{"0s show logo", "0s backlight on", "3s show status no answer"}, every("status", 3*time.Second, 9*time.Second))
 
-		test.answer = nil
-		test.at(13 * time.Second)
-		test.expect(t, "answer", []string{"11s show status"}, every(11*time.Second, 13*time.Second))
+		// The other pages say so as well.
+		test.input(10*time.Second, inputTurnRight)
+		test.expect(t, "second page", []string{"10s show peers no answer"}, []string{"10s peers"})
 
-		test.answer = errors.New("timeout")
+		test.input(11*time.Second, inputTurnRight)
+		test.expect(t, "third page", []string{"11s show this peer no answer"}, []string{"11s blockchain"})
+
+		test.client.err = nil
 		test.at(15 * time.Second)
-		test.answer = errors.New("connection refused")
-		test.at(19 * time.Second)
-		test.expect(t, "no answer again", []string{"15s show no answer"}, every(15*time.Second, 19*time.Second))
+		test.expect(t, "answer", []string{"13s show this peer"}, every("blockchain", 13*time.Second, 15*time.Second))
+
+		test.client.err = errors.New("timeout")
+		test.at(17 * time.Second)
+		test.client.err = errors.New("connection refused")
+		test.at(21 * time.Second)
+		test.expect(t, "no answer again", []string{"17s show this peer no answer"}, every("blockchain", 17*time.Second, 21*time.Second))
 
 		// Stopped while awake, the screen is left dark.
-		test.stop <- syscall.SIGTERM
-		synctest.Wait()
-		test.expect(t, "stop", []string{"19s show dark", "19s backlight off"}, nil)
-
-		if err := <-test.result; err != nil {
-			t.Errorf("loop returned %v", err)
-		}
+		test.end(t)
+		test.expect(t, "stop", []string{"21s show dark", "21s backlight off"})
 
 		expected := "No answer from the client: connection refused\nThe client answers.\nNo answer from the client: timeout\nNo answer from the client: connection refused\n"
 		if output := test.output.String(); output != expected {
@@ -284,7 +357,7 @@ func TestLoopErrors(t *testing.T) {
 	}{
 		{"logo", 0, true, false, false},
 		{"backlight at start", 0, false, true, false},
-		{"status", time.Second, true, false, false},
+		{"page", time.Second, true, false, false},
 		{"sleep, page", 59 * time.Second, true, false, false},
 		{"sleep, backlight", 59*time.Second + time.Millisecond, false, true, false},
 		{"wake", 61 * time.Second, false, true, true},
@@ -292,9 +365,9 @@ func TestLoopErrors(t *testing.T) {
 
 	for _, test := range tests {
 		synctest.Test(t, func(t *testing.T) {
-			screen := &testScreen{start: time.Now()}
-			input, result := make(chan struct{}, 1), make(chan error, 1)
-			device := &device{screen: screen, status: func() (peerStatus, error) { return testStatus, nil }, input: input, output: &bytes.Buffer{}}
+			screen := newTestScreen()
+			inputs, result := make(chan input, 1), make(chan error, 1)
+			device := &device{screen: screen, client: newTestClient(), inputs: inputs, output: &bytes.Buffer{}}
 
 			fail := func() {
 				if test.failShow {
@@ -316,7 +389,7 @@ func TestLoopErrors(t *testing.T) {
 				fail()
 			}
 			if test.input {
-				input <- struct{}{}
+				inputs <- inputPress
 			}
 
 			time.Sleep(2 * time.Second)

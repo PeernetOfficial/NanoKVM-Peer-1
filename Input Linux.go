@@ -37,10 +37,10 @@ func findInput(name string) (string, error) {
 	return "", fmt.Errorf("input device '%s' not found", name)
 }
 
-// openInputs opens the input devices. input gets a value when the user turns or presses the dial or touches the screen.
-// failed gets the error of an input device that can no longer be read.
-func openInputs() (input <-chan struct{}, failed <-chan error, err error) {
-	inputs, failures := make(chan struct{}, 1), make(chan error, len(inputNames))
+// openInputs opens the input devices. inputs gets each input of the user. failed gets the error of an input device that can no
+// longer be read.
+func openInputs() (inputs <-chan input, failed <-chan error, err error) {
+	events, failures := make(chan input, 16), make(chan error, len(inputNames))
 
 	for _, name := range inputNames {
 		path, err := findInput(name)
@@ -54,21 +54,20 @@ func openInputs() (input <-chan struct{}, failed <-chan error, err error) {
 		}
 
 		go func() {
-			buffer := make([]byte, 4096)
+			buffer := make([]byte, 64*inputEventSize)
 			for {
-				if _, err := file.Read(buffer); err != nil {
+				n, err := file.Read(buffer)
+				if err != nil {
 					failures <- fmt.Errorf("read the input device '%s': %w", name, err)
 					return
 				}
 
-				// A value that is not taken yet stands for this input as well.
-				select {
-				case inputs <- struct{}{}:
-				default:
+				for _, event := range decodeInput(buffer[:n]) {
+					events <- event
 				}
 			}
 		}()
 	}
 
-	return inputs, failures, nil
+	return events, failures, nil
 }

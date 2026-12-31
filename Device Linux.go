@@ -110,7 +110,7 @@ func run(apiAddress string) error {
 		return err
 	}
 
-	input, failed, err := openInputs()
+	inputs, failed, err := openInputs()
 	if err != nil {
 		return err
 	}
@@ -118,9 +118,8 @@ func run(apiAddress string) error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 
-	client := &http.Client{Timeout: statusInterval}
-	status := func() (peerStatus, error) { return fetchStatus(client, apiAddress) }
+	client := &apiClient{http: &http.Client{Timeout: pageInterval}, address: apiAddress}
 
-	device := device{screen: screen, status: status, input: input, failed: failed, stop: stop, output: os.Stdout}
+	device := device{screen: screen, client: client, inputs: inputs, failed: failed, stop: stop, output: os.Stdout}
 	return device.loop()
 }

@@ -3,12 +3,13 @@ File Name:  Pages.go
 Copyright:  2026 Kleissner Ventures Ltd
 Author:     Peter Kleissner
 
-The pages of the screen.
+The pages of the screen: the logo and the pages the dial switches between.
 */
 
 package main
 
 import (
+	"fmt"
 	"image"
 	"strconv"
 )
@@ -32,10 +33,24 @@ type row struct {
 	value string
 }
 
-// statusRows returns the rows of the status page. err is the error of the request to the client.
-func statusRows(status peerStatus, err error) []row {
+// page is one of the pages the dial switches between.
+type page struct {
+	title string
+	rows  func(client client) ([]row, error) // Requests what the page shows from the client.
+}
+
+// The pages in the order the dial switches between them. A page has up to 4 rows of up to 21 characters.
+var pages = []page{
+	{"Status", rowsStatus},
+	{"Peers", rowsPeers},
+	{"This peer", rowsBlockchain},
+}
+
+// rowsStatus tells whether the client is connected and how many peers its peer list has.
+func rowsStatus(client client) ([]row, error) {
+	status, err := client.status()
 	if err != nil {
-		return []row{{label: "No answer from peer"}}
+		return nil, err
 	}
 
 	connected := "no"
@@ -43,23 +58,73 @@ func statusRows(status peerStatus, err error) []row {
 		connected = "yes"
 	}
 
-	return []row{{"Connected", connected}, {"Peers", strconv.Itoa(status.Peers)}}
+	return []row{{"Connected", connected}, {"Peers", strconv.Itoa(status.Peers)}}, nil
 }
 
-// pageStatus is the page with the state of the Peernet client on this device.
-func pageStatus(status peerStatus, err error) *image.RGBA {
+// rowsPeers counts the root peers and the other peers of the peer list.
+func rowsPeers(client client) ([]row, error) {
+	peers, err := client.peers()
+	if err != nil {
+		return nil, err
+	}
+
+	root := 0
+	for _, peer := range peers {
+		if peer.Root {
+			root++
+		}
+	}
+
+	return []row{{"Root peers", strconv.Itoa(root)}, {"Other peers", strconv.Itoa(len(peers) - root)}}, nil
+}
+
+// rowsBlockchain shows the Peer ID of the client and the version and height of its blockchain.
+func rowsBlockchain(client client) ([]row, error) {
+	header, err := client.blockchain()
+	if err != nil {
+		return nil, err
+	}
+
+	return []row{
+		{label: "ID " + textShortID(header.PeerID)},
+		{label: "Blockchain"},
+		{"Version", strconv.FormatUint(header.Version, 10)},
+		{"Height", strconv.FormatUint(header.Height, 10)},
+	}, nil
+}
+
+// textShortID returns the first 8 and the last 8 characters of a Peer ID.
+func textShortID(peerID string) string {
+	if len(peerID) <= 18 {
+		return peerID
+	}
+	return peerID[:8] + ".." + peerID[len(peerID)-8:]
+}
+
+// drawPage requests what the page with the given number shows from the client and draws the page. Without an answer the page
+// says so, and the error of the request is returned with it.
+func drawPage(number int, client client) (*image.RGBA, error) {
 	const scale, left, top = 2, 8, 6
 	const lineHeight = glyphHeight*scale + 6
 	const valueColumn = 12 // The values start at this character of the line.
 
-	page := newPage()
-	drawText(page, left, top, scale, colourAccent, "Peernet")
+	rows, err := pages[number].rows(client)
+	if err != nil {
+		rows = []row{{label: "No answer from peer"}}
+	}
 
-	for n, row := range statusRows(status, err) {
-		y := top + (n+2)*lineHeight
+	// The title, and at the right which page of how many it is.
+	position := fmt.Sprintf("%d/%d", number+1, len(pages))
+
+	page := newPage()
+	drawText(page, left, top, scale, colourAccent, pages[number].title)
+	drawText(page, pageWidth-left-textWidth(position, scale), top, scale, colourDim, position)
+
+	for n, row := range rows {
+		y := top + lineHeight + 4 + n*lineHeight
 		drawText(page, left, y, scale, colourText, row.label)
 		drawText(page, left+valueColumn*glyphWidth*scale, y, scale, colourText, row.value)
 	}
 
-	return page
+	return page, err
 }
