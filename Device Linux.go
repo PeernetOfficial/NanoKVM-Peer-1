@@ -102,23 +102,32 @@ func (screen *framebuffer) backlight(on bool) error {
 	return nil
 }
 
-// run opens the screen and the input devices and shows the pages until the program is stopped. apiAddress is the IP:Port of the
-// API of the client.
-func run(apiAddress string) error {
+// run opens the screen and the input devices, serves the web page if it has an address, and shows the pages of the screen until
+// the program is stopped.
+func run(settings settings) error {
 	screen, err := openFramebuffer(framebufferPath)
 	if err != nil {
 		return err
 	}
 
-	inputs, failed, err := openInputs()
+	// Gets the error of an input device that can no longer be read, and of the server of the web page.
+	failed := make(chan error, len(inputNames)+1)
+
+	inputs, err := openInputs(failed)
 	if err != nil {
 		return err
+	}
+
+	if settings.web != "" {
+		if err := startWeb(settings.web, settings.data, failed); err != nil {
+			return fmt.Errorf("serve the web page on '%s': %w", settings.web, err)
+		}
 	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 
-	client := &apiClient{http: &http.Client{Timeout: pageInterval}, address: apiAddress}
+	client := &apiClient{http: &http.Client{Timeout: pageInterval}, address: settings.api}
 
 	device := device{screen: screen, client: client, inputs: inputs, failed: failed, stop: stop, output: os.Stdout}
 	return device.loop()

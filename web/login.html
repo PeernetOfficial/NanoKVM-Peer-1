@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peernet</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="login">
+<h1>Peernet</h1>
+{{if .Message}}<p class="message">{{.Message}}</p>{{end}}
+{{if not .NoLogin}}<form method="post" action="/login">
+<label for="password">Password</label>
+<input type="password" id="password" name="password" autocomplete="current-password" autofocus required>
+<button type="submit">Log in</button>
+</form>{{end}}
+</main>
+</body>
+</html>

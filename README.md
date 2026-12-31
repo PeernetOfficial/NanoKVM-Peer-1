@@ -47,11 +47,28 @@ On the device, as root, with the stock screen program stopped:
 ./Peer-1
 ```
 
-| Parameter       | Default         | Meaning                                                                      |
-|-----------------|-----------------|------------------------------------------------------------------------------|
-| `-api`          | `127.0.0.1:112` | IP:Port of the API of the Peernet client                                     |
-| `-png <folder>` |                 | Writes the pages as PNG files into the folder and exits. Runs on any system. |
+| Parameter        | Default         | Meaning                                                                                    |
+|------------------|-----------------|--------------------------------------------------------------------------------------------|
+| `-api`           | `127.0.0.1:112` | IP:Port of the API of the Peernet client                                                   |
+| `-web <IP:Port>` |                 | Serves the web page on this address, for example `:8443`. Without it no web page is served |
+| `-data <folder>` | `/opt/peer1`    | Folder for the stored password and the certificate of the web page                         |
+| `-password`      |                 | Sets the password of the web page and exits                                                |
+| `-png <folder>`  |                 | Writes the pages of the screen as PNG files into the folder and exits. Runs on any system  |
 
 The program draws to the framebuffer `/dev/fb0` and switches the backlight on. It requests what the page shows from the client every 2 seconds. When it is stopped, it leaves the screen dark.
 
 After 60 seconds without input the screen sleeps: it is dark and nothing is requested from the client. Turning or pressing the dial or touching the screen wakes it.
+
+## Web page
+
+With the parameter `-web` the program serves a web page over HTTPS, for example at `https://<address of the device>:8443/` for `-web :8443`. The page asks for a password. A login lasts 24 hours, or until the program is started again or the password is changed.
+
+The password is set on the device, as root:
+
+```
+./Peer-1 -password
+```
+
+The program asks for the new password twice and does not show it. It stores a key derived from the password (PBKDF2 with HMAC-SHA256, 600000 iterations and a random salt) in the file `password` of the data folder, not the password itself. Until a password is set, nobody can log in.
+
+The certificate of the page is self-signed, so the browser warns at the first visit. The program creates it at the first start with `-web`, for the host name of the device, in the files `certificate.pem` and `certificate key.pem` of the data folder. Other files with these names are used as they are.

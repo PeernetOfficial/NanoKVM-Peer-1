@@ -39,18 +39,18 @@ func findInput(name string) (string, error) {
 
 // openInputs opens the input devices. inputs gets each input of the user. failed gets the error of an input device that can no
 // longer be read.
-func openInputs() (inputs <-chan input, failed <-chan error, err error) {
-	events, failures := make(chan input, 16), make(chan error, len(inputNames))
+func openInputs(failed chan<- error) (inputs <-chan input, err error) {
+	events := make(chan input, 16)
 
 	for _, name := range inputNames {
 		path, err := findInput(name)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		file, err := os.Open(path)
 		if err != nil {
-			return nil, nil, fmt.Errorf("open the input device '%s': %w", name, err)
+			return nil, fmt.Errorf("open the input device '%s': %w", name, err)
 		}
 
 		go func() {
@@ -58,7 +58,7 @@ func openInputs() (inputs <-chan input, failed <-chan error, err error) {
 			for {
 				n, err := file.Read(buffer)
 				if err != nil {
-					failures <- fmt.Errorf("read the input device '%s': %w", name, err)
+					failed <- fmt.Errorf("read the input device '%s': %w", name, err)
 					return
 				}
 
@@ -69,5 +69,5 @@ func openInputs() (inputs <-chan input, failed <-chan error, err error) {
 		}()
 	}
 
-	return events, failures, nil
+	return events, nil
 }

@@ -4,7 +4,7 @@ Copyright:  2026 Kleissner Ventures Ltd
 Author:     Peter Kleissner
 
 Peer-1 drives the mini screen of a NanoKVM Pro (Desk): it shows the text "Peernet" at start and then the state of the Peernet
-client that runs on the same device, on pages the dial switches between.
+client that runs on the same device, on pages the dial switches between. It also serves the web page of the device.
 */
 
 package main
@@ -19,16 +19,30 @@ import (
 	"path/filepath"
 )
 
+// settings are the parameters the program runs with.
+type settings struct {
+	api  string // IP:Port of the API of the Peernet client on this device.
+	web  string // IP:Port the web page is served on. Empty for no web page.
+	data string // Folder for the stored password and the certificate of the web page.
+}
+
 func main() {
-	apiAddress := flag.String("api", "127.0.0.1:112", "IP:Port of the API of the Peernet client on this device")
-	pngFolder := flag.String("png", "", "Write the pages as PNG files into this folder and exit")
+	var settings settings
+	flag.StringVar(&settings.api, "api", "127.0.0.1:112", "IP:Port of the API of the Peernet client on this device")
+	flag.StringVar(&settings.web, "web", "", "IP:Port to serve the web page on, for example :8443. Without it no web page is served")
+	flag.StringVar(&settings.data, "data", "/opt/peer1", "Folder for the stored password and the certificate of the web page")
+	password := flag.Bool("password", false, "Set the password of the web page and exit")
+	pngFolder := flag.String("png", "", "Write the pages of the screen as PNG files into this folder and exit")
 	flag.Parse()
 
 	var err error
-	if *pngFolder != "" {
+	switch {
+	case *pngFolder != "":
 		err = writePages(*pngFolder)
-	} else {
-		err = run(*apiAddress)
+	case *password:
+		err = setPassword(settings.data, os.Stdin, os.Stdout)
+	default:
+		err = run(settings)
 	}
 
 	if err != nil {
