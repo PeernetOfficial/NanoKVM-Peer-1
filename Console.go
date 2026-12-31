@@ -23,8 +23,8 @@ import (
 const consoleCheckInterval = 5 * time.Second
 
 // newConsoleProxy returns the proxy that passes a request on to the console of the client. api is the IP:Port of the API of
-// the client.
-func newConsoleProxy(api string, output io.Writer) *httputil.ReverseProxy {
+// the client and key its API key, empty for none.
+func newConsoleProxy(api, key string, output io.Writer) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			request.SetURL(&url.URL{Scheme: "http", Host: api})
@@ -32,6 +32,12 @@ func newConsoleProxy(api string, output io.Writer) *httputil.ReverseProxy {
 
 			// The cookie of the login is for this server only.
 			request.Out.Header.Del("Cookie")
+
+			// The API key is the one of this program, whatever the browser sent.
+			request.Out.Header.Del(apiKeyHeader)
+			if key != "" {
+				request.Out.Header.Set(apiKeyHeader, key)
+			}
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			fmt.Fprintf(output, "No connection to the console of the client: %v\n", err)

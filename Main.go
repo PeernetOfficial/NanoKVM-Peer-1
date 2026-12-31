@@ -23,14 +23,16 @@ import (
 type settings struct {
 	api  string // IP:Port of the API of the Peernet client on this device.
 	web  string // IP:Port the web page is served on. Empty for no web page.
-	data string // Folder for the stored password and the certificate of the web page.
+	data string // Folder for the stored password and the certificate of the web page, and for the API key of the client.
+
+	apiKey string // API key of the client, read from the data folder at start. Empty for none.
 }
 
 func main() {
 	var settings settings
 	flag.StringVar(&settings.api, "api", "127.0.0.1:112", "IP:Port of the API of the Peernet client on this device")
 	flag.StringVar(&settings.web, "web", "", "IP:Port to serve the web page on, for example :8443. Without it no web page is served")
-	flag.StringVar(&settings.data, "data", "/opt/peer1", "Folder for the stored password and the certificate of the web page")
+	flag.StringVar(&settings.data, "data", "/opt/peer1", "Folder for the stored password and the certificate of the web page, and for the API key of the client")
 	password := flag.Bool("password", false, "Set the password of the web page and exit")
 	pngFolder := flag.String("png", "", "Write the pages of the screen as PNG files into this folder and exit")
 	flag.Parse()
@@ -42,7 +44,9 @@ func main() {
 	case *password:
 		err = setPassword(settings.data, os.Stdin, os.Stdout)
 	default:
-		err = run(settings)
+		if settings.apiKey, err = readAPIKey(settings.data); err == nil {
+			err = run(settings)
+		}
 	}
 
 	if err != nil {

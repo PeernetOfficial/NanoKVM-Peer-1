@@ -63,9 +63,10 @@ type webServer struct {
 	consoleCheck time.Duration          // An open console is closed within this time after its login ends.
 }
 
-// newWebServer returns the server of the web page. folder is the data folder and api the IP:Port of the API of the client.
-func newWebServer(folder, api string, output io.Writer) *webServer {
-	return &webServer{folder: folder, output: output, now: time.Now, sessions: make(map[string]session), check: checkPassword, consoleProxy: newConsoleProxy(api, output), consoleCheck: consoleCheckInterval}
+// newWebServer returns the server of the web page. folder is the data folder, api the IP:Port of the API of the client and
+// apiKey its API key, empty for none.
+func newWebServer(folder, api, apiKey string, output io.Writer) *webServer {
+	return &webServer{folder: folder, output: output, now: time.Now, sessions: make(map[string]session), check: checkPassword, consoleProxy: newConsoleProxy(api, apiKey, output), consoleCheck: consoleCheckInterval}
 }
 
 // startWeb serves the web page on the address of the settings, with the certificate of the data folder. An error of the running
@@ -82,7 +83,7 @@ func startWeb(settings settings, failed chan<- error) error {
 	}
 
 	server := &http.Server{
-		Handler:           newWebServer(settings.data, settings.api, os.Stdout).handler(),
+		Handler:           newWebServer(settings.data, settings.api, settings.apiKey, os.Stdout).handler(),
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 	}

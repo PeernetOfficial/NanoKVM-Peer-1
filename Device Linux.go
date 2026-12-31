@@ -127,7 +127,7 @@ func run(settings settings) error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 
-	client := &apiClient{http: &http.Client{Timeout: pageInterval}, address: settings.api}
+	client := &apiClient{http: &http.Client{Timeout: pageInterval}, address: settings.api, key: settings.apiKey}
 
 	device := device{screen: screen, client: client, inputs: inputs, failed: failed, stop: stop, output: os.Stdout}
 	return device.loop()

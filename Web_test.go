@@ -41,7 +41,7 @@ func newTestWeb(t *testing.T, password string) *testWeb {
 		test.storePassword(password, "salt")
 	}
 
-	test.web = newWebServer(test.folder, "127.0.0.1:0", &test.output)
+	test.web = newWebServer(test.folder, "127.0.0.1:0", "", &test.output)
 	test.server = httptest.NewTLSServer(test.web.handler())
 	t.Cleanup(test.server.Close)
 

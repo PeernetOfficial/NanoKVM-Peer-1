@@ -15,8 +15,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +29,7 @@ import (
 // and then answers each line it reads with the same line. It answers any other request with status 400.
 type testClientAPI struct {
 	server *httptest.Server
+	key    string // The API key a request needs. Empty for none.
 	mutex  sync.Mutex
 	seen   []*http.Request // The requests that arrived.
 	closed chan struct{}   // Gets a value when an upgraded connection has ended.
@@ -39,6 +42,11 @@ func newTestClientAPI(t *testing.T) *testClientAPI {
 		api.mutex.Lock()
 		api.seen = append(api.seen, r)
 		api.mutex.Unlock()
+
+		if api.key != "" && r.Header.Get("X-Api-Key") != api.key {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 
 		if r.Header.Get("Upgrade") == "" {
 			http.Error(w, "no upgrade", http.StatusBadRequest)
@@ -86,7 +94,7 @@ func newTestConsole(t *testing.T) (*testWeb, *testClientAPI) {
 	api := newTestClientAPI(t)
 
 	test := newTestWeb(t, "secret")
-	test.web.consoleProxy = newConsoleProxy(api.server.Listener.Addr().String(), &test.output)
+	test.web.consoleProxy = newConsoleProxy(api.server.Listener.Addr().String(), "", &test.output)
 	test.web.consoleCheck = 10 * time.Millisecond
 	return test, api
 }
@@ -101,13 +109,18 @@ type testConsole struct {
 // the open connection. header are pairs of a name and a value.
 func (test *testWeb) openConsole(path string, cookie *http.Cookie, header ...string) (*http.Response, *testConsole) {
 	test.t.Helper()
+	return openConsoleAt(test.t, test.server.Listener.Addr().String(), path, cookie, header...)
+}
 
-	host := test.server.Listener.Addr().String()
+// openConsoleAt requests the console of the server at a host, see openConsole.
+func openConsoleAt(t *testing.T, host, path string, cookie *http.Cookie, header ...string) (*http.Response, *testConsole) {
+	t.Helper()
+
 	connection, err := tls.Dial("tcp", host, &tls.Config{InsecureSkipVerify: true})
 	if err != nil {
-		test.t.Fatal(err)
+		t.Fatal(err)
 	}
-	test.t.Cleanup(func() { connection.Close() })
+	t.Cleanup(func() { connection.Close() })
 
 	request := "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
 	if cookie != nil {
@@ -117,14 +130,14 @@ func (test *testWeb) openConsole(path string, cookie *http.Cookie, header ...str
 		request += header[n] + ": " + header[n+1] + "\r\n"
 	}
 	if _, err := io.WriteString(connection, request+"\r\n"); err != nil {
-		test.t.Fatal(err)
+		t.Fatal(err)
 	}
 
 	connection.SetReadDeadline(time.Now().Add(5 * time.Second))
 	reader := bufio.NewReader(connection)
 	response, err := http.ReadResponse(reader, nil)
 	if err != nil {
-		test.t.Fatal(err)
+		t.Fatal(err)
 	}
 
 	if response.StatusCode != http.StatusSwitchingProtocols {
@@ -233,8 +246,126 @@ func TestConsole(t *testing.T) {
 	}
 
 	// The server as the program creates it checks the login of an open console every 5 seconds.
-	if check := newWebServer(test.folder, "127.0.0.1:0", io.Discard).consoleCheck; check != 5*time.Second {
+	if check := newWebServer(test.folder, "127.0.0.1:0", "", io.Discard).consoleCheck; check != 5*time.Second {
 		t.Errorf("time between the checks %v, expected 5 seconds", check)
+	}
+}
+
+// TestConsoleKey checks that a client with an API key gets the key of this program with the console, and never a key that the
+// browser sent.
+func TestConsoleKey(t *testing.T) {
+	const key, other = "5e0c1ca2-1d0c-4a6e-9d53-2f0f3c1f0a11", "00000000-0000-0000-0000-000000000001"
+
+	// What a browser can send as a key: nothing, a header, a header in another case, and the parameter the API takes a key from.
+	type attempt struct {
+		path   string
+		header []string
+	}
+	attempts := func(key string) []attempt {
+		return []attempt{{"/console", nil}, {"/console", []string{"X-Api-Key", key}}, {"/console", []string{"x-api-key", key}}, {"/console?k=" + key, nil}}
+	}
+
+	tests := []struct {
+		name     string
+		key      string    // the key of the program
+		attempts []attempt // what the browser sends
+		open     bool      // whether the console opens
+	}{
+		{"the program has the key", key, attempts(other), true},
+		{"the program has the key and the browser sends it as well", key, attempts(key), true},
+		{"the program has no key", "", attempts(key), false},
+		{"the program has another key", other, attempts(key), false},
+	}
+
+	for _, entry := range tests {
+		test, api := newTestConsole(t)
+		api.key = key
+		// The proxy as the server of the program creates it.
+		test.web.consoleProxy = newWebServer(test.folder, api.server.Listener.Addr().String(), entry.key, &test.output).consoleProxy
+		_, _, cookie := test.login("secret")
+
+		for _, attempt := range entry.attempts {
+			response, console := test.openConsole(attempt.path, cookie, attempt.header...)
+
+			if entry.open {
+				if console == nil {
+					t.Fatalf("%s, %v: status %d, expected the open console", entry.name, attempt, response.StatusCode)
+				}
+				console.reader.ReadString('\n')
+				console.expectOpen(t, entry.name)
+			} else if console != nil || response.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%s, %v: status %d, expected 401", entry.name, attempt, response.StatusCode)
+			}
+
+			// The client got the key of the program and nothing of what the browser sent. The browser gets no key.
+			var expected []string
+			if entry.key != "" {
+				expected = []string{entry.key}
+			}
+
+			seen := api.requests()
+			if len(seen) != 1 {
+				t.Fatalf("%s, %v: %d requests to the client, expected 1", entry.name, attempt, len(seen))
+			}
+			if !slices.Equal(seen[0].Header.Values("X-Api-Key"), expected) || seen[0].URL.RawQuery != "" {
+				t.Errorf("%s, %v: the client got the keys %q and the query %q, expected the keys %q", entry.name, attempt, seen[0].Header.Values("X-Api-Key"), seen[0].URL.RawQuery, expected)
+			}
+			if answer := fmt.Sprint(response.Header); strings.Contains(answer, key) || strings.Contains(answer, other) {
+				t.Errorf("%s, %v: the answer to the browser has a key: %s", entry.name, attempt, answer)
+			}
+		}
+	}
+}
+
+// TestStartWebConsole checks that the server as the program starts it passes the console on to the API of the settings, with
+// their key.
+func TestStartWebConsole(t *testing.T) {
+	const key = "5e0c1ca2-1d0c-4a6e-9d53-2f0f3c1f0a11"
+	api := newTestClientAPI(t)
+	api.key = key
+
+	folder := t.TempDir()
+	stored, err := hashPassword("secret", []byte("salt"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "password"), []byte(stored+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// An address that is free: the one of a listener that is closed again.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+
+	if err := startWeb(settings{web: address, data: folder, api: api.server.Listener.Addr().String(), apiKey: key}, make(chan error, 1)); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.PostForm("https://"+address+"/login", url.Values{"password": {"secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+
+	cookie := sessionCookieOf(response)
+	if cookie == nil {
+		t.Fatalf("login: status %d and no cookie", response.StatusCode)
+	}
+
+	response, console := openConsoleAt(t, address, "/console", cookie)
+	if console == nil {
+		t.Fatalf("status %d, expected the open console", response.StatusCode)
+	}
+	console.reader.ReadString('\n')
+	console.expectOpen(t, "console of the started server")
+
+	if seen := api.requests(); len(seen) != 1 || !slices.Equal(seen[0].Header.Values("X-Api-Key"), []string{key}) {
+		t.Errorf("%d requests to the client, expected 1 with the key", len(seen))
 	}
 }
 

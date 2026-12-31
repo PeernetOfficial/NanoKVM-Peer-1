@@ -10,9 +10,31 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 )
+
+const (
+	apiKeyFile   = "api key"   // Name of the file in the data folder.
+	apiKeyHeader = "x-api-key" // The header the API takes the key from.
+)
+
+// readAPIKey returns the API key of the client from the data folder. It is empty if the folder has none: the API is then used
+// without a key.
+func readAPIKey(folder string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(folder, apiKeyFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(data)), nil
+}
 
 // peerStatus is the answer of the API to /status.
 type peerStatus struct {
@@ -43,6 +65,7 @@ type client interface {
 type apiClient struct {
 	http    *http.Client
 	address string // IP:Port the API listens on.
+	key     string // API key, sent with each request. Empty for none.
 }
 
 func (api *apiClient) status() (status peerStatus, err error) {
@@ -68,7 +91,15 @@ func (api *apiClient) blockchain() (header blockchainHeader, err error) {
 
 // get requests a path from the API and decodes the JSON of the answer into result.
 func (api *apiClient) get(path string, result any) error {
-	response, err := api.http.Get("http://" + api.address + path)
+	request, err := http.NewRequest(http.MethodGet, "http://"+api.address+path, nil)
+	if err != nil {
+		return err
+	}
+	if api.key != "" {
+		request.Header.Set(apiKeyHeader, api.key)
+	}
+
+	response, err := api.http.Do(request)
 	if err != nil {
 		return err
 	}

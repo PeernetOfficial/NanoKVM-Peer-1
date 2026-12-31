@@ -7,7 +7,7 @@ After=time-sync.target
 User=peernet
 Group=peernet
 WorkingDirectory=/opt/peernet
-ExecStart=/opt/peernet/Peernet -webapi=127.0.0.1:112
+ExecStart=/opt/peernet/Peernet
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 StandardInput=null
 Restart=always

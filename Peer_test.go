@@ -9,7 +9,10 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +76,69 @@ func TestAPIClient(t *testing.T) {
 		} else if test.err != "" && (err == nil || !strings.Contains(err.Error(), test.err)) {
 			t.Errorf("%s: error %v, expected one with %q", test.name, err, test.err)
 		}
+	}
+}
+
+// TestAPIClientKey checks that each request has the API key, if the client has one.
+func TestAPIClientKey(t *testing.T) {
+	const key = "5e0c1ca2-1d0c-4a6e-9d53-2f0f3c1f0a11"
+
+	var keys []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys = r.Header.Values("X-Api-Key")
+		w.Write([]byte("null"))
+	}))
+	defer server.Close()
+
+	for path, request := range testRequests {
+		for _, test := range []struct {
+			key  string
+			keys []string // the keys the API gets
+		}{{key, []string{key}}, {"", nil}} {
+			keys = []string{"no request"}
+			if _, err := request(&apiClient{http: server.Client(), address: strings.TrimPrefix(server.URL, "http://"), key: test.key}); err != nil {
+				t.Errorf("%s with the key %q: %v", path, test.key, err)
+			}
+			if !slices.Equal(keys, test.keys) {
+				t.Errorf("%s with the key %q: the API got the keys %q, expected %q", path, test.key, keys, test.keys)
+			}
+		}
+	}
+}
+
+func TestReadAPIKey(t *testing.T) {
+	const key = "5e0c1ca2-1d0c-4a6e-9d53-2f0f3c1f0a11"
+	folder := t.TempDir()
+
+	// A folder without the file, and a folder that does not exist, have no key.
+	for _, without := range []string{folder, filepath.Join(folder, "missing")} {
+		if read, err := readAPIKey(without); read != "" || err != nil {
+			t.Errorf("no file: key %q and error %v, expected neither", read, err)
+		}
+	}
+
+	for _, content := range []string{key, key + "\n", key + "\r\n", "  " + key + " \n\n"} {
+		if err := os.WriteFile(filepath.Join(folder, "api key"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if read, err := readAPIKey(folder); read != key || err != nil {
+			t.Errorf("file %q: key %q and error %v, expected the key", content, read, err)
+		}
+	}
+
+	// An empty file is no key.
+	os.WriteFile(filepath.Join(folder, "api key"), []byte("\n"), 0600)
+	if read, err := readAPIKey(folder); read != "" || err != nil {
+		t.Errorf("empty file: key %q and error %v, expected neither", read, err)
+	}
+
+	// A file that cannot be read is an error.
+	other := t.TempDir()
+	if err := os.Mkdir(filepath.Join(other, "api key"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := readAPIKey(other); read != "" || err == nil {
+		t.Errorf("file that cannot be read: key %q and error %v, expected an error", read, err)
 	}
 }
 
