@@ -10,57 +10,30 @@ Turning the dial switches between the pages:
 | Peers     | The count of root peers and of other peers in the peer list              |
 | This peer | The Peer ID of the client, and the version and height of its blockchain  |
 
+## Install
+
+As root on the device:
+
+```
+curl -L -O https://github.com/PeernetOfficial/NanoKVM-Peer-1/releases/latest/download/install.sh
+bash install.sh
+```
+
+The script downloads this program and the files of its service from the latest release of this repository, and the Peernet client from the latest release of [Cmd](https://github.com/PeernetOfficial/Cmd). It checks each file against the file `SHA256SUMS` of its release, and changes nothing on the device unless every file matches. Then it installs the client and this program as the next two sections describe, and checks that both run. At its end it names the command that sets the password of the web page.
+
+The first run starts the stock software of the device again, which interrupts the remote control of the device for some seconds.
+
+Run again, the script updates the client and this program to their latest releases. The config file and the data of the client stay, and so does the data folder of this program: the peer keeps its identity, and the web page its password and its certificate.
+
 ## Peernet client
 
-The state comes from the API of [Cmd](https://github.com/PeernetOfficial/Cmd), the Peernet client. The client runs on the device as the service `peernet`, as a user of its own. It starts when the device starts and is started again when it ends. Its API listens on the loopback address and answers only a request that has the API key.
+The state comes from the API of [Cmd](https://github.com/PeernetOfficial/Cmd), the Peernet client. The client runs on the device as the service `peernet`, as a user of its own. It starts when the device starts and is started again when it ends. Its API listens on the loopback address and answers only a request that has the API key. `systemctl status peernet` shows the state of the service and `journalctl -u peernet` what the client printed.
 
-The client, its config file and its data are in `/opt/peernet`. The folder is readable by the user `peernet` only, as the config file holds the private key of the peer. To install it, as root on the device, with `peernet.service` of this repository in the current folder:
+The client, its config file and its data are in `/opt/peernet`. The folder is readable by the user `peernet` only, as the config file holds the private key of the peer.
 
-```
-useradd --system --home-dir /opt/peernet --shell /usr/sbin/nologin peernet
-mkdir --mode=750 /opt/peernet
-curl -L -o /opt/peernet/Peernet-linux-arm64 https://github.com/PeernetOfficial/Cmd/releases/latest/download/Peernet-linux-arm64
-curl -L -o /opt/peernet/SHA256SUMS https://github.com/PeernetOfficial/Cmd/releases/latest/download/SHA256SUMS
-(cd /opt/peernet && sha256sum --check --ignore-missing SHA256SUMS)
-mv /opt/peernet/Peernet-linux-arm64 /opt/peernet/Peernet
-rm /opt/peernet/SHA256SUMS
-chmod 755 /opt/peernet/Peernet
-chown -R peernet:peernet /opt/peernet
-cp peernet.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now peernet
-```
+At its first start the client creates its config file, with the API switched off. The install script then switches the API on with a random key, in the settings `APIListen` and `APIKey` of the config file, and gives the key to this program in the file `api key` of its data folder. The key is in the config file and not a parameter of the client, as every user of the device can read the parameters of a running program.
 
-The line with `sha256sum` must print `Peernet-linux-arm64: OK` before the lines after it are entered. `systemctl status peernet` shows the state of the service and `journalctl -u peernet` what the client printed.
-
-At its first start the client creates its config file, with the API switched off. The next commands switch the API on with a random key, and give the key to this program in the file `api key` of its data folder:
-
-```
-until [ -s /opt/peernet/Config.yaml ]; do sleep 1; done
-systemctl stop peernet
-KEY=$(cat /proc/sys/kernel/random/uuid)
-sed -i -e 's/^APIListen: \[\]/APIListen: ["127.0.0.1:112"]/' -e "s/^APIKey: .*/APIKey: $KEY/" /opt/peernet/Config.yaml
-mkdir -p --mode=700 /opt/peer1
-(umask 077 && echo "$KEY" > "/opt/peer1/api key")
-systemctl start peernet
-```
-
-To check, a few seconds later:
-
-```
-curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:112/status
-curl -s -o /dev/null -w "%{http_code}\n" -H "x-api-key: $KEY" http://127.0.0.1:112/status
-```
-
-The first line must print `401` and the second `200`. The key is in the config file and not a parameter of the client, as every user of the device can read the parameters of a running program.
-
-## Build
-
-```
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o Peer-1 .
-```
-
-## Install
+## Service
 
 The program runs on the device as the service `peer1`. The service starts when the screen of the device appears, which is some seconds after the device starts, and it starts the program again 5 seconds after it ends. `systemctl status peer1` shows the state of the service and `journalctl -u peer1` what the program printed.
 
@@ -70,28 +43,9 @@ The stock system of the device keeps its own screen program `kvm_ui` running: it
 
 The web page of this program takes port 443 of the device. The web page of the stock software moves to port 8443, where it stays in use as `https://<address of the device>:8443/`. Its redirect from HTTP moves from port 80 to port 8080, as the stock software has no setting to switch it off. Both ports are settings in `/etc/kvm/server.yaml`.
 
-To install, as root on the device, with `Peer-1`, `peer1.service`, `99-peer1.rules` and `kvm_ui` in the current folder:
+## Remove
 
-```
-mkdir -p --mode=700 /opt/peer1
-install --mode=755 Peer-1 /opt/peer1/Peer-1
-cp peer1.service /etc/systemd/system/
-cp 99-peer1.rules /etc/udev/rules.d/
-dpkg-divert --local --rename --add /kvmcomm/ui/kvm_ui
-install --mode=755 kvm_ui /kvmcomm/ui/kvm_ui
-sed -i -e 's/^    http: 80$/    http: 8080/' -e 's/^    https: 443$/    https: 8443/' /etc/kvm/server.yaml
-grep -A 2 '^port:' /etc/kvm/server.yaml
-systemctl restart nanokvm
-systemctl daemon-reload
-systemctl restart kvmcomm
-udevadm control --reload
-udevadm trigger /dev/fb0
-systemctl start peer1
-```
-
-The line with `grep` must print the ports `8080` and `8443` before the lines after it are entered. The line with `systemctl restart nanokvm` starts the web server of the stock software again with these ports, and the line with `systemctl restart kvmcomm` the rest of the stock software, so that the script is in the place of the stock screen program. Each interrupts the remote control of the device for some seconds.
-
-To remove it again, which brings the stock screen program and the ports of the stock web page back:
+To remove the service `peer1`, which brings the stock screen program and the ports of the stock web page back, as root on the device:
 
 ```
 systemctl stop peer1
@@ -103,7 +57,7 @@ udevadm control --reload
 systemctl restart kvmcomm
 ```
 
-The data folder `/opt/peer1` stays.
+The data folder `/opt/peer1` and the Peernet client stay.
 
 ## Use
 
@@ -138,3 +92,11 @@ The password is set on the device, as root:
 The program asks for the new password twice and does not show it. It stores a key derived from the password (PBKDF2 with HMAC-SHA256, 600000 iterations and a random salt) in the file `password` of the data folder, not the password itself. Until a password is set, nobody can log in.
 
 The certificate of the page is self-signed, so the browser warns at the first visit. The program creates it at the first start with `-web`, for the host name of the device, in the files `certificate.pem` and `certificate key.pem` of the data folder. Other files with these names are used as they are.
+
+## Build
+
+```
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o Peer-1 .
+```
+
+Each [release](https://github.com/PeernetOfficial/NanoKVM-Peer-1/releases) has the program as `Peer-1-linux-arm64`, the files of the install, and the file `SHA256SUMS` with their hashes.

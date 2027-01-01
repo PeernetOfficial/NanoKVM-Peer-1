@@ -1,0 +1,40 @@
+# A pushed tag builds the program and attaches it, with the files of the install, to a draft release for the tag.
+name: Release
+
+on:
+  push:
+    tags: ['*']
+
+permissions:
+  contents: write # To create the release.
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: 0 # The program is statically linked.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Test
+        run: |
+          go vet ./...
+          GOARCH=arm64 go vet ./...
+          go test ./...
+          bash -n install.sh
+      - name: Build
+        run: |
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s" -o "$RUNNER_TEMP/release/Peer-1-linux-arm64" .
+          cp install.sh peer1.service peernet.service 99-peer1.rules kvm_ui "$RUNNER_TEMP/release/"
+          cd "$RUNNER_TEMP/release"
+          sha256sum * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/release/* --draft --title "$GITHUB_REF_NAME" --notes ""
