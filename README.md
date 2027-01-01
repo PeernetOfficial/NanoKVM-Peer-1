@@ -68,6 +68,8 @@ The program runs as root, as it needs the screen and the input devices. The serv
 
 The stock system of the device keeps its own screen program `kvm_ui` running: it starts it again when it ends. So the file `kvm_ui` of this repository takes its place, a script that only waits. The stock program is moved aside with `dpkg-divert` to `/kvmcomm/ui/kvm_ui.distrib`, and an update of the stock software puts its new screen program there as well.
 
+The web page of this program takes port 443 of the device. The web page of the stock software moves to port 8443, where it stays in use as `https://<address of the device>:8443/`. Its redirect from HTTP moves from port 80 to port 8080, as the stock software has no setting to switch it off. Both ports are settings in `/etc/kvm/server.yaml`.
+
 To install, as root on the device, with `Peer-1`, `peer1.service`, `99-peer1.rules` and `kvm_ui` in the current folder:
 
 ```
@@ -77,6 +79,9 @@ cp peer1.service /etc/systemd/system/
 cp 99-peer1.rules /etc/udev/rules.d/
 dpkg-divert --local --rename --add /kvmcomm/ui/kvm_ui
 install --mode=755 kvm_ui /kvmcomm/ui/kvm_ui
+sed -i -e 's/^    http: 80$/    http: 8080/' -e 's/^    https: 443$/    https: 8443/' /etc/kvm/server.yaml
+grep -A 2 '^port:' /etc/kvm/server.yaml
+systemctl restart nanokvm
 systemctl daemon-reload
 systemctl restart kvmcomm
 udevadm control --reload
@@ -84,14 +89,15 @@ udevadm trigger /dev/fb0
 systemctl start peer1
 ```
 
-The line with `systemctl restart kvmcomm` starts the stock software of the device again, so that the script is in the place of the stock screen program. This interrupts the remote control of the device for some seconds.
+The line with `grep` must print the ports `8080` and `8443` before the lines after it are entered. The line with `systemctl restart nanokvm` starts the web server of the stock software again with these ports, and the line with `systemctl restart kvmcomm` the rest of the stock software, so that the script is in the place of the stock screen program. Each interrupts the remote control of the device for some seconds.
 
-To remove it again, which brings the stock screen program back:
+To remove it again, which brings the stock screen program and the ports of the stock web page back:
 
 ```
 systemctl stop peer1
 rm /etc/systemd/system/peer1.service /etc/udev/rules.d/99-peer1.rules /kvmcomm/ui/kvm_ui
 dpkg-divert --local --rename --remove /kvmcomm/ui/kvm_ui
+sed -i -e 's/^    http: 8080$/    http: 80/' -e 's/^    https: 8443$/    https: 443/' /etc/kvm/server.yaml
 systemctl daemon-reload
 udevadm control --reload
 systemctl restart kvmcomm
@@ -101,12 +107,12 @@ The data folder `/opt/peer1` stays.
 
 ## Use
 
-The service starts the program as `/opt/peer1/Peer-1 -web :8443`.
+The service starts the program as `/opt/peer1/Peer-1 -web :443`.
 
 | Parameter        | Default         | Meaning                                                                                    |
 |------------------|-----------------|--------------------------------------------------------------------------------------------|
 | `-api`           | `127.0.0.1:112` | IP:Port of the API of the Peernet client                                                   |
-| `-web <IP:Port>` |                 | Serves the web page on this address, for example `:8443`. Without it no web page is served |
+| `-web <IP:Port>` |                 | Serves the web page on this address, for example `:443`. Without it no web page is served  |
 | `-data <folder>` | `/opt/peer1`    | Folder for the stored password, the certificate of the web page and the API key            |
 | `-password`      |                 | Sets the password of the web page and exits                                                |
 | `-png <folder>`  |                 | Writes the pages of the screen as PNG files into the folder and exits. Runs on any system  |
@@ -119,7 +125,7 @@ After 60 seconds without input the screen sleeps: it is dark and nothing is requ
 
 ## Web page
 
-With the parameter `-web` the program serves a web page over HTTPS, for example at `https://<address of the device>:8443/` for `-web :8443`. The page asks for a password and then shows the console of the Peernet client: what the client prints, and a line to enter its commands. A login lasts 24 hours, or until the program is started again or the password is changed.
+With the parameter `-web` the program serves a web page over HTTPS. The service serves it on port 443, so the page is at `https://<address of the device>/`. The program does not listen on port 80: the address has to be entered with `https://`. The page asks for a password and then shows the console of the Peernet client: what the client prints, and a line to enter its commands. A login lasts 24 hours, or until the program is started again or the password is changed.
 
 The console is the one the client offers on its API. The program passes the connection of a browser that is logged in on to it, with the API key, and closes it within 5 seconds after the login ends. The browser does not get the key.
 

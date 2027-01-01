@@ -4,7 +4,7 @@ BindsTo=dev-fb0.device
 After=dev-fb0.device
 
 [Service]
-ExecStart=/opt/peer1/Peer-1 -web :8443
+ExecStart=/opt/peer1/Peer-1 -web :443
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/opt/peer1

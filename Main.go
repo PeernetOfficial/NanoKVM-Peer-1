@@ -31,7 +31,7 @@ type settings struct {
 func main() {
 	var settings settings
 	flag.StringVar(&settings.api, "api", "127.0.0.1:112", "IP:Port of the API of the Peernet client on this device")
-	flag.StringVar(&settings.web, "web", "", "IP:Port to serve the web page on, for example :8443. Without it no web page is served")
+	flag.StringVar(&settings.web, "web", "", "IP:Port to serve the web page on, for example :443. Without it no web page is served")
 	flag.StringVar(&settings.data, "data", "/opt/peer1", "Folder for the stored password and the certificate of the web page, and for the API key of the client")
 	password := flag.Bool("password", false, "Set the password of the web page and exit")
 	pngFolder := flag.String("png", "", "Write the pages of the screen as PNG files into this folder and exit")
