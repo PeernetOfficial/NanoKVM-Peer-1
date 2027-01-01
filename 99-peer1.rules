@@ -1,0 +1,2 @@
+# Makes the screen of the device known to systemd and starts the service peer1 when the screen appears.
+SUBSYSTEM=="graphics", KERNEL=="fb0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="peer1.service"

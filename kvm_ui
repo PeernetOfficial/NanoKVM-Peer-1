@@ -1,0 +1,4 @@
+#!/bin/bash
+# Takes the place of the stock screen program of the device, as Peer-1 drives the screen. The stock system starts the program
+# of this name and starts it again when no running program has the name. This one only waits, and keeps the name while it does.
+exec -a "$0" sleep infinity

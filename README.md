@@ -60,13 +60,48 @@ The first line must print `401` and the second `200`. The key is in the config f
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o Peer-1 .
 ```
 
+## Install
+
+The program runs on the device as the service `peer1`. The service starts when the screen of the device appears, which is some seconds after the device starts, and it starts the program again 5 seconds after it ends. `systemctl status peer1` shows the state of the service and `journalctl -u peer1` what the program printed.
+
+The program runs as root, as it needs the screen and the input devices. The service limits what a fault of it can change: the files of the device are read-only for the program, apart from its data folder `/opt/peer1`, and the folders `/root` and `/home` are hidden from it. Not part of this are the folders `/dev`, `/proc` and `/sys`.
+
+The stock system of the device keeps its own screen program `kvm_ui` running: it starts it again when it ends. So the file `kvm_ui` of this repository takes its place, a script that only waits. The stock program is moved aside with `dpkg-divert` to `/kvmcomm/ui/kvm_ui.distrib`, and an update of the stock software puts its new screen program there as well.
+
+To install, as root on the device, with `Peer-1`, `peer1.service`, `99-peer1.rules` and `kvm_ui` in the current folder:
+
+```
+mkdir -p --mode=700 /opt/peer1
+install --mode=755 Peer-1 /opt/peer1/Peer-1
+cp peer1.service /etc/systemd/system/
+cp 99-peer1.rules /etc/udev/rules.d/
+dpkg-divert --local --rename --add /kvmcomm/ui/kvm_ui
+install --mode=755 kvm_ui /kvmcomm/ui/kvm_ui
+systemctl daemon-reload
+systemctl restart kvmcomm
+udevadm control --reload
+udevadm trigger /dev/fb0
+systemctl start peer1
+```
+
+The line with `systemctl restart kvmcomm` starts the stock software of the device again, so that the script is in the place of the stock screen program. This interrupts the remote control of the device for some seconds.
+
+To remove it again, which brings the stock screen program back:
+
+```
+systemctl stop peer1
+rm /etc/systemd/system/peer1.service /etc/udev/rules.d/99-peer1.rules /kvmcomm/ui/kvm_ui
+dpkg-divert --local --rename --remove /kvmcomm/ui/kvm_ui
+systemctl daemon-reload
+udevadm control --reload
+systemctl restart kvmcomm
+```
+
+The data folder `/opt/peer1` stays.
+
 ## Use
 
-On the device, as root, with the stock screen program stopped:
-
-```
-./Peer-1
-```
+The service starts the program as `/opt/peer1/Peer-1 -web :8443`.
 
 | Parameter        | Default         | Meaning                                                                                    |
 |------------------|-----------------|--------------------------------------------------------------------------------------------|
@@ -91,7 +126,7 @@ The console is the one the client offers on its API. The program passes the conn
 The password is set on the device, as root:
 
 ```
-./Peer-1 -password
+/opt/peer1/Peer-1 -password
 ```
 
 The program asks for the new password twice and does not show it. It stores a key derived from the password (PBKDF2 with HMAC-SHA256, 600000 iterations and a random salt) in the file `password` of the data folder, not the password itself. Until a password is set, nobody can log in.

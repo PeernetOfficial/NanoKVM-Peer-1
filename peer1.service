@@ -1,0 +1,12 @@
+[Unit]
+Description=Peer-1 screen and web page
+BindsTo=dev-fb0.device
+After=dev-fb0.device
+
+[Service]
+ExecStart=/opt/peer1/Peer-1 -web :8443
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/peer1
+Restart=always
+RestartSec=5
