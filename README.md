@@ -121,7 +121,7 @@ The program draws to the framebuffer `/dev/fb0` and switches the backlight on. I
 
 At its start the program reads the API key of the client from the file `api key` of the data folder and sends it with every request to the client. Without the file it sends no key.
 
-After 60 seconds without input the screen sleeps: it is dark and nothing is requested from the client. Turning or pressing the dial or touching the screen wakes it.
+After 60 seconds without input the screen sleeps: it is dark and nothing is requested from the client. Turning or pressing the dial or touching the screen wakes it. While the screen sleeps, the program switches its backlight off again every 2 seconds, as the stock software switches the backlight on whenever it starts.
 
 ## Web page
 

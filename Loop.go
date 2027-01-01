@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	logoTime     = 3 * time.Second  // The logo stays for this time.
-	pageInterval = 2 * time.Second  // What the page shows is requested from the client at this interval.
-	sleepTime    = 60 * time.Second // The screen sleeps after this time without input.
+	logoTime      = 3 * time.Second  // The logo stays for this time.
+	pageInterval  = 2 * time.Second  // What the page shows is requested from the client at this interval.
+	sleepTime     = 60 * time.Second // The screen sleeps after this time without input.
+	sleepInterval = 2 * time.Second  // While the screen sleeps, it is made dark again at this interval.
 )
 
 // screen is the screen of the device.
@@ -42,7 +43,8 @@ type device struct {
 
 // loop shows the logo and then the first page, until the program is stopped. Turning the dial clockwise shows the next page,
 // counterclockwise the previous one; after the last page the first one follows. After sleepTime without input the screen sleeps:
-// it is dark and nothing is requested from the client. The next input wakes it and does nothing else.
+// it is dark and nothing is requested from the client. The next input wakes it and does nothing else. While the screen sleeps,
+// it is made dark again at sleepInterval, as the stock system of the device switches the backlight on whenever it starts.
 func (device *device) loop() error {
 	if err := device.screen.show(pageLogo()); err != nil {
 		return err
@@ -51,7 +53,8 @@ func (device *device) loop() error {
 		return err
 	}
 
-	// While the screen is awake, the timer is set to the next drawing of the page or to sleepAt, whichever is first.
+	// While the screen is awake, the timer is set to the next drawing of the page or to sleepAt, whichever is first. While it
+	// sleeps, the timer is set to the next time it is made dark again.
 	timer := time.NewTimer(logoTime)
 	sleepAt := time.Now().Add(sleepTime)
 	asleep := false
@@ -93,6 +96,7 @@ func (device *device) loop() error {
 				if err := device.dark(); err != nil {
 					return err
 				}
+				timer.Reset(sleepInterval)
 				continue
 			}
 

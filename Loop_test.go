@@ -152,6 +152,14 @@ func every(request string, first, last time.Duration) (requests []string) {
 	return requests
 }
 
+// lightOff returns the log of a screen whose backlight is switched off at the times from first to last in steps of sleepInterval.
+func lightOff(first, last time.Duration) (log []string) {
+	for at := first; at <= last; at += sleepInterval {
+		log = append(log, fmt.Sprintf("%v backlight off", at))
+	}
+	return log
+}
+
 // TestLoopSleep checks the logo, the first page, the sleep after 60 seconds without input and the wake by an input.
 func TestLoopSleep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -170,9 +178,9 @@ func TestLoopSleep(t *testing.T) {
 		test.at(60 * time.Second)
 		test.expect(t, "sleep", []string{"1m0s show dark", "1m0s backlight off"})
 
-		// Asleep, nothing is requested.
+		// Asleep, the backlight is switched off again every 2 seconds and nothing is requested.
 		test.at(101 * time.Second)
-		test.expect(t, "asleep", nil)
+		test.expect(t, "asleep", lightOff(62*time.Second, 100*time.Second))
 
 		// A press wakes the screen and the page is drawn at once.
 		test.input(101*time.Second, inputPress)
@@ -194,7 +202,7 @@ func TestLoopSleep(t *testing.T) {
 		// After a wake without a further input, the sleep is due at the moment the page would be drawn again: the screen sleeps
 		// and nothing is requested.
 		test.input(201*time.Second, inputTouch)
-		test.expect(t, "second wake", []string{"3m21s backlight on", "3m21s show status"}, []string{"3m21s status"})
+		test.expect(t, "second wake", slices.Concat(lightOff(182*time.Second, 200*time.Second), []string{"3m21s backlight on", "3m21s show status"}), []string{"3m21s status"})
 
 		test.at(261 * time.Second)
 		test.expect(t, "third sleep", []string{"4m21s show dark", "4m21s backlight off"}, every("status", 203*time.Second, 259*time.Second))
@@ -263,7 +271,7 @@ func TestLoopDial(t *testing.T) {
 
 		// A turn that wakes the screen does nothing else: the page is the one shown before the sleep.
 		test.input(100*time.Second, inputTurnRight)
-		test.expect(t, "wake by a turn clockwise", []string{"1m40s backlight on", "1m40s show peers"}, []string{"1m40s peers"})
+		test.expect(t, "wake by a turn clockwise", slices.Concat(lightOff(92*time.Second, 100*time.Second), []string{"1m40s backlight on", "1m40s show peers"}), []string{"1m40s peers"})
 
 		test.input(105*time.Second, inputTurnLeft)
 		test.expect(t, "back to the first page", []string{"1m45s show status"}, every("peers", 102*time.Second, 104*time.Second), []string{"1m45s status"})
@@ -272,7 +280,7 @@ func TestLoopDial(t *testing.T) {
 		test.expect(t, "sleep again", []string{"2m45s show dark", "2m45s backlight off"}, every("status", 107*time.Second, 163*time.Second))
 
 		test.input(170*time.Second, inputTurnLeft)
-		test.expect(t, "wake by a turn counterclockwise", []string{"2m50s backlight on", "2m50s show status"}, []string{"2m50s status"})
+		test.expect(t, "wake by a turn counterclockwise", slices.Concat(lightOff(167*time.Second, 169*time.Second), []string{"2m50s backlight on", "2m50s show status"}), []string{"2m50s status"})
 
 		test.end(t)
 	})
@@ -360,6 +368,7 @@ func TestLoopErrors(t *testing.T) {
 		{"page", time.Second, true, false, false},
 		{"sleep, page", 59 * time.Second, true, false, false},
 		{"sleep, backlight", 59*time.Second + time.Millisecond, false, true, false},
+		{"asleep, backlight", 61 * time.Second, false, true, false},
 		{"wake", 61 * time.Second, false, true, true},
 	}
 
